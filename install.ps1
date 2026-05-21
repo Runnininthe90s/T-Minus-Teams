@@ -24,8 +24,6 @@ if (-not $activeUser) {
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $scriptPath = Join-Path -Path $scriptDir -ChildPath "T-Minus-Teams.ps1"
 $vbsPath    = Join-Path -Path $scriptDir -ChildPath "launcher.vbs"
-$audioPath  = Join-Path -Path $scriptDir -ChildPath "theme.wav"
-
 Write-Host "Installing $taskName Scheduled Task for user: $activeUser" -ForegroundColor Cyan
 
 # 4. Verify the required files exist
@@ -35,8 +33,11 @@ if (-not (Test-Path $scriptPath) -or -not (Test-Path $vbsPath)) {
     exit
 }
 
-if (-not (Test-Path $audioPath)) {
-    Write-Warning "theme.wav not found in $scriptDir. Don't forget to drop your walk-up track in here!"
+$wavFiles = Get-ChildItem -Path $scriptDir -Filter "*.wav"
+if (-not $wavFiles) {
+    Write-Warning "No WAV audio files found in $scriptDir. Don't forget to drop your walk-up track in here!"
+} else {
+    Write-Host "Found walk-up track: $($wavFiles[0].Name)" -ForegroundColor Green
 }
 
 # 5. Remove existing task

@@ -1,5 +1,6 @@
 # Local walk-up audio (user-provided)
 *.wav
+theme.wav
 
 # Runtime logs
 *.log
