@@ -131,6 +131,38 @@ Function Get-WavDuration {
     return $null
 }
 
+Function Get-AudioDuration {
+    Param ([string]$path)
+    if (-not (Test-Path $path)) { return $null }
+    
+    # Try using MediaPlayer first as it is format-agnostic
+    try {
+        Add-Type -AssemblyName PresentationCore, WindowsBase -ErrorAction SilentlyContinue
+        $mp = New-Object System.Windows.Media.MediaPlayer
+        $mp.Open((New-Object System.Uri($path)))
+        $count = 0
+        while (-not $mp.NaturalDuration.HasTimeSpan -and $count -lt 50) {
+            Start-Sleep -Milliseconds 100
+            $count++
+        }
+        if ($mp.NaturalDuration.HasTimeSpan) {
+            $duration = $mp.NaturalDuration.TimeSpan
+            $mp.Close()
+            return $duration
+        }
+        $mp.Close()
+    } catch {
+        Write-Log "MediaPlayer duration parsing failed: $_"
+    }
+
+    # Fallback to WAV binary parsing if it is a WAV file
+    if ($path.EndsWith(".wav", [System.StringComparison]::OrdinalIgnoreCase)) {
+        return Get-WavDuration -path $path
+    }
+    
+    return $null
+}
+
 $lockStream = $null
 try {
     try {
@@ -147,23 +179,23 @@ try {
 
     Write-Log "--- Starting Hype Check ---"
 
-    # Dynamic audio detection
-    $wavFiles = Get-ChildItem -Path $scriptDir -Filter "*.wav"
+    # Dynamic audio detection (supports .wav and .mp3)
+    $audioFiles = Get-ChildItem -Path $scriptDir | Where-Object { $_.Extension -match '^\.(wav|mp3)$' }
     $audioPath = $null
     $audioDurationSec = 0
-    if ($wavFiles) {
-        $audioPath = $wavFiles[0].FullName
+    if ($audioFiles) {
+        $audioPath = $audioFiles[0].FullName
         Write-Log "Detected audio file: $audioPath"
-        $detectedDuration = Get-WavDuration -path $audioPath
+        $detectedDuration = Get-AudioDuration -path $audioPath
         if ($detectedDuration) {
             $audioDurationSec = $detectedDuration.TotalSeconds
             Write-Log "Detected audio duration: $audioDurationSec seconds"
         } else {
             $audioDurationSec = 60
-            Write-Log "Could not parse WAV duration. Defaulting to 60 seconds."
+            Write-Log "Could not parse audio duration. Defaulting to 60 seconds."
         }
     } else {
-        Write-Log "No audio track (.wav) found in $scriptDir."
+        Write-Log "No audio track (.wav or .mp3) found in $scriptDir."
     }
 
 # Hook into Outlook
@@ -195,20 +227,40 @@ Write-Log "Scanning calendar with filter: $filter"
 $upcomingMeetings = $items.Restrict($filter)
 
 $targetMeeting = $null
-$teamsUrl = $null
+$meetingUrl = $null
+$platform = $null
 
-# Find the next Teams meeting and extract the join link
+# Find the next supported meeting (Teams, Zoom, Meet, Webex) and extract the join link
 foreach ($meeting in $upcomingMeetings) {
-    if ($meeting.Body -match "(https://teams\.microsoft\.com/l/meetup-join/[^\s`"<>]+)") {
+    $body = $meeting.Body
+    if (-not $body) { continue }
+
+    if ($body -match '(https://teams\.microsoft\.com/l/meetup-join/[^\s"<>]+)') {
         $targetMeeting = $meeting
-        $teamsUrl = $Matches[1]
+        $meetingUrl = $Matches[1]
+        $platform = "Teams"
+        break
+    } elseif ($body -match '(https://(?:[a-zA-Z0-9-]+\.)?zoom\.us/(?:j|my|wc)/[^\s"<>]+)') {
+        $targetMeeting = $meeting
+        $meetingUrl = $Matches[1]
+        $platform = "Zoom"
+        break
+    } elseif ($body -match '(https://meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}(?:\?[^\s"<>]+)?)') {
+        $targetMeeting = $meeting
+        $meetingUrl = $Matches[1]
+        $platform = "Meet"
+        break
+    } elseif ($body -match '(https://[a-zA-Z0-9-]+\.webex\.com/[^\s"<>]+)') {
+        $targetMeeting = $meeting
+        $meetingUrl = $Matches[1]
+        $platform = "Webex"
         break
     }
 }
 
 if ($targetMeeting) {
     $meetingStart = [datetime]$targetMeeting.Start
-    Write-Log "Found Teams meeting: '$($targetMeeting.Subject)' starting at $meetingStart"
+    Write-Log "Found $platform meeting: '$($targetMeeting.Subject)' starting at $meetingStart"
     
     # --- Out of Office Check ---
     $isOof = $false
@@ -258,6 +310,29 @@ if ($targetMeeting) {
                 try {
                     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
                     
+                    # Dynamically determine accent colors and header text based on platform
+                    $accentColor = "#464EB8" # Default Teams Purple
+                    $headerText = "UPCOMING TEAMS MEETING"
+                    
+                    switch ($platform) {
+                        "Teams" {
+                            $accentColor = "#464EB8"
+                            $headerText = "UPCOMING TEAMS MEETING"
+                        }
+                        "Zoom" {
+                            $accentColor = "#2D8CFF"
+                            $headerText = "UPCOMING ZOOM MEETING"
+                        }
+                        "Meet" {
+                            $accentColor = "#0F9D58"
+                            $headerText = "UPCOMING GOOGLE MEET"
+                        }
+                        "Webex" {
+                            $accentColor = "#00C2FF"
+                            $headerText = "UPCOMING WEBEX MEETING"
+                        }
+                    }
+
                     $xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -275,7 +350,7 @@ if ($targetMeeting) {
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
             
-            <TextBlock Grid.Row="0" Text="UPCOMING TEAMS MEETING" Foreground="#464EB8" FontSize="10" FontWeight="Bold"/>
+            <TextBlock Grid.Row="0" Text="$headerText" Foreground="$accentColor" FontSize="10" FontWeight="Bold"/>
             
             <StackPanel Grid.Row="1" Margin="0,6,0,12">
                 <TextBlock Name="txtSubject" Text="Meeting" Foreground="#FFFFFF" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -286,11 +361,17 @@ if ($targetMeeting) {
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 
-                <ProgressBar Name="progressAudio" Height="4" Background="#2D2D2D" Foreground="#464EB8" Minimum="0" Maximum="100" Value="100" VerticalAlignment="Center" Margin="0,0,16,0" BorderThickness="0"/>
+                <ProgressBar Name="progressAudio" Grid.Column="0" Height="4" Background="#2D2D2D" Foreground="$accentColor" Minimum="0" Maximum="100" Value="100" VerticalAlignment="Center" Margin="0,0,12,0" BorderThickness="0"/>
                 
-                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock Text="🔊" Foreground="#999999" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                    <Slider Name="sliderVolume" Width="60" Minimum="0" Maximum="100" Value="80" VerticalAlignment="Center" Focusable="False" Background="Transparent" BorderThickness="0"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
                     <Button Name="btnDismiss" Content="Dismiss" Width="68" Height="26" Margin="0,0,8,0" Background="#2B2B2B" Foreground="#CCCCCC" BorderBrush="#3A3A3A" Focusable="False">
                         <Button.Resources>
                             <Style TargetType="Border">
@@ -298,7 +379,7 @@ if ($targetMeeting) {
                             </Style>
                         </Button.Resources>
                     </Button>
-                    <Button Name="btnJoin" Content="Join Now" Width="76" Height="26" Background="#464EB8" Foreground="#FFFFFF" BorderBrush="Transparent" FontWeight="SemiBold" Focusable="False">
+                    <Button Name="btnJoin" Content="Join Now" Width="76" Height="26" Background="$accentColor" Foreground="#FFFFFF" BorderBrush="Transparent" FontWeight="SemiBold" Focusable="False">
                         <Button.Resources>
                             <Style TargetType="Border">
                                 <Setter Property="CornerRadius" Value="4"/>
@@ -311,27 +392,39 @@ if ($targetMeeting) {
     </Border>
 </Window>
 "@
-
+ 
                     $reader = New-Object System.Xml.XmlNodeReader ([xml]$xaml)
                     $window = [Windows.Markup.XamlReader]::Load($reader)
-
+ 
                     $txtSubject = $window.FindName("txtSubject")
                     $txtTimer = $window.FindName("txtTimer")
                     $progressAudio = $window.FindName("progressAudio")
                     $btnDismiss = $window.FindName("btnDismiss")
                     $btnJoin = $window.FindName("btnJoin")
-
+                    $sliderVolume = $window.FindName("sliderVolume")
+ 
                     $txtSubject.Text = $targetMeeting.Subject
                     $script:actionResult = "Timeout"
+ 
+                    # Use MediaPlayer instead of SoundPlayer
+                    $script:player = New-Object System.Windows.Media.MediaPlayer
+                    $script:player.Open((New-Object System.Uri($audioPath)))
+                    
+                    # Set initial volume from slider
+                    $script:player.Volume = $sliderVolume.Value / 100
 
-                    $player = New-Object System.Media.SoundPlayer $audioPath
+                    $sliderVolume.Add_ValueChanged({
+                        if ($script:player) {
+                            $script:player.Volume = $sliderVolume.Value / 100
+                        }
+                    })
                     
                     $totalDurationMs = $audioDurationSec * 1000
                     $script:elapsed = 0
-
+ 
                     $timer = New-Object System.Windows.Threading.DispatcherTimer
                     $timer.Interval = [TimeSpan]::FromMilliseconds(100)
-
+ 
                     $timer.Add_Tick({
                         $script:elapsed += 100
                         $remainingMs = $totalDurationMs - $script:elapsed
@@ -344,57 +437,83 @@ if ($targetMeeting) {
                             $progressAudio.Value = ($remainingMs / $totalDurationMs) * 100
                         }
                     })
-
+ 
                     $btnDismiss.Add_Click({
                         $script:actionResult = "Dismiss"
                         $window.Close()
                     })
-
+ 
                     $btnJoin.Add_Click({
                         $script:actionResult = "Join"
                         $window.Close()
                     })
-
+ 
                     $window.Add_Closing({
-                        $player.Stop()
                         $timer.Stop()
                     })
-
+ 
                     $window.Add_Loaded({
-                        $player.Play()
+                        if ($script:player) {
+                            $script:player.Play()
+                        }
                         $timer.Start()
                     })
-
+ 
                     # Position bottom right
                     $screen = [System.Windows.SystemParameters]
                     $workArea = $screen::WorkArea
                     $window.Left = $workArea.Right - $window.Width - 20
                     $window.Top = $workArea.Bottom - $window.Height - 20
-
+ 
                     $window.ShowDialog() | Out-Null
                     $actionResult = $script:actionResult
                 } catch {
                     Write-Log "ERROR displaying WPF UI: $_"
-                    Write-Log "Fallback: Playing audio synchronously."
-                    $player = New-Object System.Media.SoundPlayer $audioPath
-                    $player.PlaySync()
-                    $actionResult = "Join"
+                    Write-Log "Fallback: Playing audio."
+                    try {
+                        $script:player = New-Object System.Windows.Media.MediaPlayer
+                        $script:player.Open((New-Object System.Uri($audioPath)))
+                        $script:player.Volume = 0.8
+                        $script:player.Play()
+                        Start-Sleep -Seconds $audioDurationSec
+                        $actionResult = "Join"
+                    } catch {
+                        Write-Log "Fallback MediaPlayer failed: $_. Trying SoundPlayer."
+                        $fallbackPlayer = New-Object System.Media.SoundPlayer $audioPath
+                        $fallbackPlayer.PlaySync()
+                        $actionResult = "Join"
+                    }
                 }
             } else {
                 Write-Log "No audio track to play."
                 $actionResult = "Join"
             }
-
+ 
             if ($actionResult -eq "Join" -or $actionResult -eq "Timeout") {
-                Write-Log "Action: $actionResult. Opening Teams lobby."
-                Start-Process $teamsUrl
+                Write-Log "Action: $actionResult. Opening $platform lobby."
+                Start-Process $meetingUrl
             } else {
-                Write-Log "Action: Dismiss. Audio stopped, Teams lobby launch cancelled."
+                Write-Log "Action: Dismiss. Audio stopped, $platform lobby launch cancelled."
+            }
+
+            # Smoothly fade out the audio in the background
+            if ($script:player) {
+                Write-Log "Fading out audio..."
+                $steps = 15
+                $stepDelayMs = 80
+                $initialVolume = $script:player.Volume
+                for ($i = 0; $i -le $steps; $i++) {
+                    $script:player.Volume = [Math]::Max(0.0, $initialVolume * (1 - ($i / $steps)))
+                    Start-Sleep -Milliseconds $stepDelayMs
+                }
+                $script:player.Stop()
+                $script:player.Close()
+                Write-Log "Audio stopped and player closed."
             }
         }
     }
 } else {
-    Write-Log "No upcoming Teams meetings found in the next 15 minutes."
+    Write-Log "No upcoming meetings found in the next 15 minutes."
 }
 
 # COM Object Cleanup

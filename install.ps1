@@ -33,11 +33,11 @@ if (-not (Test-Path $scriptPath) -or -not (Test-Path $vbsPath)) {
     exit
 }
 
-$wavFiles = Get-ChildItem -Path $scriptDir -Filter "*.wav"
-if (-not $wavFiles) {
-    Write-Warning "No WAV audio files found in $scriptDir. Don't forget to drop your walk-up track in here!"
+$audioFiles = Get-ChildItem -Path $scriptDir | Where-Object { $_.Extension -match '^\.(wav|mp3)$' }
+if (-not $audioFiles) {
+    Write-Warning "No WAV or MP3 audio files found in $scriptDir. Don't forget to drop your walk-up track in here!"
 } else {
-    Write-Host "Found walk-up track: $($wavFiles[0].Name)" -ForegroundColor Green
+    Write-Host "Found walk-up track: $($audioFiles[0].Name)" -ForegroundColor Green
 }
 
 # 5. Remove existing task
