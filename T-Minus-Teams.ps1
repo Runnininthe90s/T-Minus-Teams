@@ -336,7 +336,7 @@ if ($targetMeeting) {
                     $xaml = @"
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="T-Minus Teams" Height="140" Width="360"
+        Title="T-Minus Teams" Height="145" Width="360"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize">
     <Border Background="#1E1E1E" BorderBrush="#333333" BorderThickness="1" CornerRadius="12">
@@ -354,24 +354,22 @@ if ($targetMeeting) {
             
             <StackPanel Grid.Row="1" Margin="0,6,0,12">
                 <TextBlock Name="txtSubject" Text="Meeting" Foreground="#FFFFFF" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                <TextBlock Name="txtTimer" Text="Hype track playing..." Foreground="#999999" FontSize="11" Margin="0,2,0,0"/>
+                <TextBlock Name="txtTimer" Text="Hype track playing..." Foreground="#999999" FontSize="11" Margin="0,2,0,6"/>
+                <ProgressBar Name="progressAudio" Height="4" Background="#2D2D2D" Foreground="$accentColor" Minimum="0" Maximum="100" Value="0" BorderThickness="0"/>
             </StackPanel>
             
             <Grid Grid.Row="2" VerticalAlignment="Bottom">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 
-                <ProgressBar Name="progressAudio" Grid.Column="0" Height="4" Background="#2D2D2D" Foreground="$accentColor" Minimum="0" Maximum="100" Value="100" VerticalAlignment="Center" Margin="0,0,12,0" BorderThickness="0"/>
-                
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
-                    <TextBlock Text="🔊" Foreground="#999999" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                    <Slider Name="sliderVolume" Width="60" Minimum="0" Maximum="100" Value="80" VerticalAlignment="Center" Focusable="False" Background="Transparent" BorderThickness="0"/>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="&#xE767;" FontFamily="Segoe MDL2 Assets" Foreground="#999999" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <Slider Name="sliderVolume" Width="70" Minimum="0" Maximum="100" Value="80" VerticalAlignment="Center" Focusable="False" Background="Transparent" BorderThickness="0"/>
                 </StackPanel>
 
-                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
                     <Button Name="btnDismiss" Content="Dismiss" Width="68" Height="26" Margin="0,0,8,0" Background="#2B2B2B" Foreground="#CCCCCC" BorderBrush="#3A3A3A" Focusable="False">
                         <Button.Resources>
                             <Style TargetType="Border">
@@ -434,7 +432,7 @@ if ($targetMeeting) {
                         } else {
                             $remainingSec = [Math]::Ceiling($remainingMs / 1000)
                             $txtTimer.Text = "Hype track playing... ${remainingSec}s remaining"
-                            $progressAudio.Value = ($remainingMs / $totalDurationMs) * 100
+                            $progressAudio.Value = (($totalDurationMs - $remainingMs) / $totalDurationMs) * 100
                         }
                     })
  
